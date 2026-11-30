@@ -29,6 +29,18 @@ For a manual deploy, build locally and upload the **contents of `dist`**, or use
 
 After deploying, add the chosen hostname (for example, `tabscii.ryanwhite.au`) to that project's domain settings. At the domain's current DNS provider, add the CNAME target shown by Netlify for that hostname. Netlify provisions HTTPS after the DNS record verifies. This does not require moving domain registration or nameservers.
 
+The existing project is [Tabscii on Netlify](https://app.netlify.com/projects/tabscii), site ID `ef98ab52-d484-42cf-a6ee-757ace8370b4`. Its fallback address is `https://tabscii.netlify.app`. It currently uses manual artifact uploads; Git pushes do not automatically deploy until a Git provider is connected in Netlify.
+
+The intended primary address is `https://tabscii.com`. The included `_redirects` file sends `tabscii.ryanwhite.au` requests to the same path on that primary address. Netlify also manages the `www.tabscii.com` redirect. Keep these DNS records at the authoritative DNS provider; the following targets were shown by Netlify during setup:
+
+| Domain | Record | Host | Value |
+| --- | --- | --- | --- |
+| tabscii.com | A | @ | 75.2.60.5 |
+| tabscii.com | CNAME | www | tabscii.netlify.app |
+| ryanwhite.au | CNAME | tabscii | tabscii.netlify.app |
+
+Existing mail and verification records should remain in place. After DNS propagates, use **Verify DNS configuration** in the project's Domain management panel to provision HTTPS.
+
 ## What gets published
 
 The build explicitly copies the active application, icons, JSON catalogs, text tab files, the pinned Ace runtime, and one piano soundfont. It omits unfinished component demos, the historical local soundfont collection, PDFs, MIDI files, Guitar Pro files and dependency sources. Catalog options without an available text file are removed from the generated JSON. The original source catalogs remain intact.
