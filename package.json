@@ -1,48 +1,25 @@
 {
-  "private": true,
-  "engines": {
-    "node": ">=0.10.0"
-  },
   "name": "@ryanwhite04/tabscii",
   "version": "1.1.0",
-  "main": "index.js",
-  "dependencies": {
-    "@granite-elements/ace-widget": "^2.2.6",
-    "@polymer/iron-demo-helpers": "^3.0.0-pre.21",
-    "@polymer/iron-icons": "^3.0.0-pre.21",
-    "@polymer/lit-element": "^0.5.2",
-    "@polymer/paper-progress": "^3.0.0-pre.21",
-    "@polymer/paper-toast": "^3.0.0-pre.21",
-    "ace-builds": "github:ajaxorg/ace-builds",
-    "brace": "^0.11.1",
-    "debug": "^2.2.0",
-    "dedent": "github:dmnd/dedent",
-    "font-awesome": "^4.7.0",
-    "fs-extra": "^7.0.0",
-    "jquery": "^3.3.1",
-    "midi": "github:mudcube/MIDI.js",
-    "tone": "^0.12.80",
-    "upup": "^1.0.0"
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
   },
   "scripts": {
-    "webpack": "webpack --config webpack.config.js",
-    "deploy": "gh-pages -d dist",
-    "build": "cp -R src/. dist/",
-    "start": "live-server src",
-    "postinstall": "empathy install -a src/assets && cp -r node_modules/soundfonts src/assets/soundfonts"
+    "build": "node build.js",
+    "start": "node build.js --serve",
+    "dev": "npm start",
+    "preview": "node build.js --preview",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "ace-builds": "1.45.2"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://ryanwhite04@bitbucket.org/ryanwhite04/tabscii.git"
+    "url": "git+https://github.com/ryanwhite04/tabscii.git"
   },
   "author": "Ryan White",
-  "license": "ISC",
-  "homepage": "https://bitbucket.org/ryanwhite04/tabscii#readme",
-  "devDependencies": {
-    "@0xcda7a/empathy": "^0.0.9",
-    "gh-pages": "^1.2.0",
-    "live-server": "^1.2.0",
-    "webpack": "^4.16.5",
-    "webpack-command": "^0.4.1"
-  }
+  "license": "ISC"
 }

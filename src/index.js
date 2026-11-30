@@ -1,413 +1,294 @@
-import Format from './format.js'
-import string from './string.js'
-var strings = {};
-var files = {};
+import TabString from './string.js';
+import { audio, keyToNote } from './audio.js';
 
-let load;
+// Preserve the parser's MIDI interface with a native Web Audio implementation.
+globalThis.MIDI = { keyToNote, noteOn: (...args) => audio.noteOn(...args) };
 
-function getStrings(editor) {
-  var stringNumber = 0;
-  var openStrings = ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'];
-  editor.execCommand({
-    exec: function() {
-      strings[stringNumber] = new string(editor);
-      strings[stringNumber].stringNumber = stringNumber;
-      if (strings[stringNumber].openNote === null) {
-        strings[stringNumber].openNote = openStrings[stringNumber];
-      }
-      stringNumber++;
-    },
-    multiSelectAction: "forEach"
-  });
+const $ = id => document.getElementById(id);
+const editor = ace.edit('editor');
+editor.setOptions({ fontSize: 16, showPrintMargin: false, useSoftTabs: true,
+  wrap: false, highlightActiveLine: true, scrollPastEnd: 0.4 });
+editor.setTheme('ace/theme/chrome');
+editor.session.setUseWorker(false);
+editor.session.setMode('ace/mode/text');
+const Range = ace.require('ace/range').Range;
+const sessions = new Map();
+const DRAFT_PREFIX = 'tabscii:draft:';
+const DEFAULT_FILE = 'tabscii/Heartbeats.txt';
+let activeFile;
+let loadVersion = 0;
+let saveTimer;
+let transport;
+let playing = false;
+let preparing = false;
+let playVersion = 0;
+let voices = [];
+let startPositions = [];
+let instrumentVersion = 0;
+let instrumentLoading = false;
+let visibleRow = -1;
+
+function status(message) { $('status').textContent = message; }
+function storageRead(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
-
-function keyboardNote({ shiftKey, keyCode }, keys = {
-
-  // Bass Row
-  49: 33,    // A1 : 1
-  50: 35,    // B1 : 2
-  51: 36,    // C2 : 3
-  52: 38,    // D2 : 4
-  53: 40,    // E2 : 5 Lowest Human
-  54: 41,    // F2 : 6
-  55: 43,    // G2 : 7
-  56: 45,    // A2 : 8
-  57: 47,    // B2 : 9
-  48: 48,    // C3 : 0
-
-  // Second Row
-  81: 45,    // A2 : q
-  87: 47,    // B2 : w
-  69: 48,    // C3 : e
-  82: 50,    // D3 : r
-  84: 52,    // E3 : t
-  89: 53,    // F3 : y
-  85: 55,    // G3 : u
-  73: 57,    // A3 : i
-  79: 59,    // B3 : o
-  80: 60,    // C4 : p Middle C
-
-  // Main Row
-  65: 57,    // A3 : a
-  83: 59,    // B3 : s
-  68: 60,    // C4 : d Middle C
-  70: 62,    // D4 : f
-  71: 64,    // E4 : g
-  72: 65,    // F4 : h
-  74: 67,    // G4 : j
-  75: 69,    // A4 : k 440hz
-  76: 71,    // B4 : l
-  186: 72,   // C5 : ;
-
-  90: 69,    // A4 : z 440hz
-  88: 71,    // B4 : x
-  67: 72,    // C5 : c
-  86: 74,    // D5 : v
-  66: 76,    // E5 : b
-  78: 77,    // F5 : n
-  77: 79,    // G5 : m
-  188: 81,   // A5 : ,
-  190: 83,   // B5 : .
-  191: 84,   // C6 : / Highest Human
-}) {
-  getStrings(editor);
-  MIDI.noteOn(parseInt(strings[0].instrument, 10), keys[shiftKey ? keyCode + 1 : keyCode], 127);
-}
-
-function playEditorNote(editor) {
-  return () => {
-    editor.selection.selectAWord();
-    var fret = parseInt(editor.getCopyText(), 36);
-    getStrings(editor);
-    MIDI.noteOn(parseInt(strings[0].instrument, 10), MIDI.keyToNote[strings[0].openNote] + fret + parseInt(strings[0].transpose, 10), 127);
+function saveDraft() {
+  clearTimeout(saveTimer);
+  if (!activeFile) return;
+  try {
+    localStorage.setItem(DRAFT_PREFIX + activeFile, editor.getValue());
+    localStorage.setItem('tabscii:last-file', activeFile);
+    localStorage.setItem('tabscii:filename:' + activeFile, $('filename').value);
+    $('save-state').textContent = 'Draft saved in this browser';
+  } catch {
+    $('save-state').textContent = 'Draft could not be saved. Download a copy to keep it.';
   }
 }
-
-function shortcuts({ keyCode: key, ctrlKey, shiftKey }){
-
-  // ctrl+p for play or pause
-  ctrlKey && key == 80 && play()
-    
-  if (!shiftKey && key > 47 && key < 58) {
-    fret = key - 48;
-    getStrings(editor);
-    MIDI.noteOn(parseInt(strings[0].instrument, 10),MIDI.keyToNote[strings[0].openNote] + fret + parseInt(strings[0].transpose, 10),127);
-  }
-
-  if (shiftKey && key > 64 && key < 91){
-    fret = key - 55;
-    getStrings(editor);
-    MIDI.noteOn(parseInt(strings[0].instrument, 10),MIDI.keyToNote[strings[0].openNote] + fret + parseInt(strings[0].transpose, 10),127);
-  }
-
-}
-
-function getControls(editor, playing=false, rate=360) {
-  
-  let interval;
-  let cursorLeftOld = editor.renderer.$cursorLayer.getPixelPosition().left;
-  let cursorTopOld = editor.renderer.$cursorLayer.getPixelPosition().top;
-
-  function changeRate({ target: { value } }) {
-    console.log('changeRate', { value })
-    rate = parseInt(value, 10) || rate;
-    toggle()
-    toggle()
-  }
-  
-  function centerCursor(editor) {
-    // let cursorLeft = editor.renderer.$cursorLayer.getPixelPosition().left;
-    // let cursorTop = editor.renderer.$cursorLayer.getPixelPosition().top;
-    // editor.renderer.scrollBy(cursorLeft - cursorLeftOld, cursorTop - cursorTopOld);
-    // cursorLeftOld = cursorLeft;
-    // cursorTopOld = cursorTop;
-  }
-  
-  function play() {
-    console.log('play', { playing, rate })
-    document.getElementById('toggle').classList.toggle('fa-pause')
-    getStrings(editor);
-    interval = setInterval(() => {
-      playSound(editor);
-      moveAll(0, 1, editor);
-      centerCursor(editor);
-    }, 15000 / rate);
-    playing = true;
-    return interval;
-  }
-  
-  function stop() {
-    console.log('stop', { playing })
-    document.getElementById('toggle').classList.toggle('fa-pause')
-    playing = false;
-    return clearInterval(interval)
-  }
-
-  function toggle() {
-    return playing ? stop() : play()
-  }
-  return {
-    changeRate,
-    play,
-    stop,
-    toggle,
-  }
-}
-
-function open(e) {
-  document.getElementById('menu').classList.toggle('open')
-}
-
-function setFontSize(editor) {
-  return ({ target: { value } }) => {
-    console.log('setFontSize', { value })
-    editor.setFontSize(parseInt(value, 10))
-  }
-}
-
-function changeInstrument({ detail }) {
-  console.log('changeInstrument', { detail })
-  var number = parseInt(MIDI.GM.byName[detail].number, 10);
-  setInstrument(0, number);
-}
-
-function upload({ value }) {
-  console.log('upload', { value })
-  files[value].open();
-}
-
-function chooseFile() {
-  document.getElementById('upload').click()
-}
-
-function download(editor) {
-  return ({ target }) => {
-    target.setAttribute('href', `data:application/txt,${encodeURIComponent(editor.getValue())}`)
-    target.setAttribute('download', `${document.getElementById('filename').value}.txt`)
-  }
-}
-
-
-
-function setInstrument(channel, number) {
-
-  if (typeof(MIDI.Soundfont[MIDI.GM.byId[number].id]) === "undefined") {
-//     $('.loader').show();
-    var loader = new sketch.ui.Timer
-    // loader.add({
-    //   message: "loading: " + MIDI.GM.byId[number].instrument + "..."
-    // });
-    console.log('setInstrument')
-    MIDI.loadPlugin({
-      soundfontUrl: "./assets/midi/examples/soundfont/",
-      instruments: [MIDI.GM.byId[number].id],
-      callback: function() {
-        MIDI.programChange(channel, number);
-        loader.stop();
-//         $('.loader').hide();
-      }
-    });
-  } else {
-    MIDI.programChange(channel, number);
-  }
-}
-
-function setFile(editor) {
-  files['Heartbeats.txt'] = new File('tabscii/', 'Heartbeats.txt', editor);
-  files['Heartbeats.txt'].open();
-}
-
-function loadFile(path, editor) {
-  return ({ detail }) => {
-    console.log('loadFile', path, detail)
-    if (typeof(files[detail]) === "undefined") {
-      files[detail] = new File(path, detail, editor);
-    }
-    files[detail].open();
-  }
-}
-
-function upload2() {
-  var reader;
-  var onload = function(e) {
-    var fileTitle = /[^\.]*/.exec(file.name);
-    files[file.name] = new File(file.name);
-    files[file.name].text = reader.result;
-    files[file.name].make();
-    files[file.name].open();
-//     $('#upload select').append('<option selected="true" value="' + file.name + '">' + fileTitle + '</option>');
-  };
-  var uploadedFiles = this.files;
-  for (var i = 0, l = uploadedFiles.length; i < l; i++) {
-    var file = uploadedFiles[i];
-    reader = new FileReader();
-    reader.onload = onload;
-    reader.readAsText(file);
-  }
-}
-
-function setEditor(){
-  let editor = ace.edit("editor");
-  
-  setTheme(editor)({ detail: "chrome" })
-  setMode(editor)({ detail: "javascript" })
-  
-  editor.setShowPrintMargin(false);
-  editor.getSession().setUseWorker(false);
-  let EditSession = ace.require("ace/edit_session").EditSession;
-  
-  return editor;
-}
-
-function setTheme(editor) {
-  return ({ detail }) => {
-    console.log('setTheme', { editor, theme: detail })
-    return editor.setTheme(`ace/theme/${detail}`)
-  }
-}
-
-function setMode(editor) {
-  return ({ detail }) => {
-    console.log('setMode', { editor, mode: detail })
-    return editor.getSession().setMode(`ace/mode/${detail}`)
-  }
-}
-
-function playSound(editor) {
-  var stringNumber = 0;
-  editor.execCommand({
-    exec: function() {
-      strings[stringNumber].play();
-
-      stringNumber++;
-    },
-    multiSelectAction: "forEach"
-  });
-}
-
-function moveAll(down, right, editor) {
-  editor.execCommand({
-    exec: function() {
-      editor.selection.moveCursorBy(down, right);
-    },
-    multiSelectAction: "forEach"
-  });
-}
-
-/////////////////////////////////
-//File Object
-/////////////////////////////////
-
-function File(extension, name, editor) {
-  this.editor = editor;
-  this.extension = extension;
-  this.name = name;
-  this.text = name;
-}
-
-File.prototype.save = function() {
-  let { editor, text, name } = this;
-  text = editor.getValue();
-  localStorage[name] = JSON.stringify(text);
-};
-
-File.prototype.make = function() {
-  let { text } = this;
-  this.session = ace.createEditSession(text, 'ace/mode/text');
-};
-
-File.prototype.load = function() {
-  let { name } = this;
-  this.text = JSON.parse(localStorage[name]);
-  this.make();
-};
-
-File.prototype.copy = function() {
-  let { editor } = this;
-  this.session = editor.getSession();
-};
-
-/*
-editor.find('\n-',{regExp:true, wrap:false});
-for ( var i=0, j=editor.selection.getAllRanges().length - 1; i<j; i++){
-	editor.findNext();
-}
-editor.navigateTo(editor.getSelection().selectionLead.row);
-
-editor.execCommand({
-	exec:function() {
-		for ( var i=0, j=editor.selection.getAllRanges().length; i<j; i++){
-                editor.find('\n[A-G]',{regExp:true, wrap:false});
-			}
-		},
-		multiSelectAction: "forEach"
+editor.on('change', () => {
+  $('save-state').textContent = 'Saving draft…';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveDraft, 300);
+  if (playing || preparing) stop();
 });
-*/
+window.addEventListener('pagehide', saveDraft);
+$('filename').addEventListener('input', saveDraft);
 
-File.prototype.open = function() {
-  console.log('File.open', { load })
-  let { extension, name, editor } = this;
-  if (typeof(this.session) === "undefined") {
-    load(extension, name);
-  } else {
-    editor.setSession(this.session);
-  }
-  document.getElementById('value', name)
-};
-
-function getLoad(editor) {
-  return async function(extension, fileName) {
-    var leadUrl = 'files/';
-    files[fileName] = new File(extension, fileName, editor);
-    let data = await fetch(leadUrl + extension + fileName).catch(console.error)
-    data = await data.text();
-    files[fileName].text = data;
-    files[fileName].make();
-    files[fileName].open();
+async function openFile(path, suppliedText) {
+  const version = ++loadVersion;
+  stop();
+  saveDraft();
+  status('Opening tab…');
+  try {
+    let session = sessions.get(path);
+    if (!session) {
+      const saved = storageRead(DRAFT_PREFIX + path);
+      let text = suppliedText ?? saved;
+      if (text === null || text === undefined) {
+        const response = await fetch('files/' + path.split('/').map(encodeURIComponent).join('/'));
+        if (!response.ok) throw new Error(`The tab could not be loaded (${response.status}).`);
+        text = await response.text();
+      }
+      session = ace.createEditSession(text, 'ace/mode/text');
+      session.setUseWorker(false);
+      if (version !== loadVersion) return;
+      sessions.set(path, session);
+    }
+    if (version !== loadVersion) return;
+    activeFile = path;
+    editor.setSession(session);
+    $('filename').value = storageRead('tabscii:filename:' + path) || path.split('/').pop().replace(/\.txt$/i, '');
+    selectStrings();
+    $('save-state').textContent = storageRead(DRAFT_PREFIX + path) !== null
+      ? 'Saved draft restored' : 'Edits save in this browser';
+    status('Ready. Select strings, then press Play.');
+    try { localStorage.setItem('tabscii:last-file', path); } catch { /* Downloads still work. */ }
+  } catch (error) {
+    if (version === loadVersion) status(error.message + ' Your current tab is still open.');
   }
 }
 
-window.onload = () => {
-  setInstrument(0, 0);
-  let editor = setEditor();
-  load = getLoad(editor);
-  setFile();
-  // Tell ace that the alt key is held down for mousedown events
-  // This makes it so blockselection is always on
-  // It also allows block selection on chromebooks
-  editor._eventRegistry.mousedown[1] = (func => e => func({
-    ...e, ...e.__proto__,
-    getButton: () => e.getButton(),
-    domEvent: { ...e.domEvent,
-      altKey: !e.domEvent.altKey,
-      shiftKey: e.domEvent.shiftKey,
-      ctrlKey: e.domEvent.ctrlKey,
-    },
-  }))(editor._eventRegistry.mousedown[1])
-  
-  let { play, stop, toggle, changeRate } = getControls(editor)
-  
-  // Add all event listeners
-  let eventListeners = [
-    // ['editor', 'keyup', shortcuts],
-    ['editor', 'blur', stop],
-    ['open', 'click', open],
-    // ['editor', 'keydown', keyboardNote],
-    ['editor', 'dblclick', playEditorNote(editor)],
-    ['rate', 'change', changeRate],
-    ['fontSize', 'click', setFontSize(editor)],
-    ['instrument', 'change', changeInstrument],
-    ['theme', 'change', setTheme(editor)],
-    ['mode', 'change', setMode(editor)],
-    ['tabscii', 'change', loadFile('tabscii/', editor)],
-    ['gametabs', 'change', loadFile('gametabs/', editor)],
-    ['classtab', 'change', loadFile('classtab/', editor)],
-//     ['upload', 'change', upload],
-    ['download', 'click', download(editor)],
-    ['toggle', 'click', toggle],
-  ].map(([id, event, handler]) => {
-    console.log('addEventListener', { id, event, handler })
-    return (id ? document.getElementById(id) : document).addEventListener(event, handler)
-  })
-  
+function tabRows() {
+  return editor.session.getDocument().getAllLines().flatMap((text, row) => {
+    if (!/^\s*(?:[eEbBgGdDaA](?:[#b]?\d)?\s*)?\|/.test(text) || !/[-0-9]/.test(text)) return [];
+    let column = text.indexOf('|') + 1;
+    while (text[column] === '|') column++;
+    const tags = text.slice(column - 1).match(/^(?:\|(?:[A-G](?:[#b]?\d|\d[#b]?)|[IT][+-]?\d+)\s*)+/);
+    if (tags) column = column - 1 + tags[0].length;
+    return [{ row, column }];
+  });
 }
+function blockAt(row) {
+  const rows = tabRows();
+  if (!rows.length) return [];
+  let index = rows.findIndex(item => item.row >= row);
+  if (index < 0) index = 0;
+  const target = index;
+  while (index > 0 && rows[index].row - rows[index - 1].row <= 1) index--;
+  index += Math.floor((target - index) / 6) * 6;
+  const block = [];
+  for (let i = index; i < rows.length && block.length < 6; i++) {
+    if (block.length && rows[i].row - block.at(-1).row > 1) break;
+    block.push(rows[i]);
+  }
+  return block;
+}
+function showPositions(positions) {
+  if (!positions.length) return;
+  editor.selection.setSelectionRange(new Range(positions[0].row, positions[0].column, positions[0].row, positions[0].column));
+  for (const { row, column } of positions.slice(1)) editor.selection.addRange(new Range(row, column, row, column));
+  if (positions[0].row !== visibleRow) {
+    visibleRow = positions[0].row;
+    editor.scrollToLine(visibleRow, true, false);
+  }
+}
+function selectStrings() {
+  stop();
+  const cursor = editor.getCursorPosition();
+  const rows = blockAt(cursor.row);
+  if (!rows.length) { status('Add tab lines such as E|---0---2---| to play.'); return; }
+  const current = rows.find(p => p.row === cursor.row);
+  const offset = current ? Math.max(0, cursor.column - current.column) : 0;
+  startPositions = rows.map(p => ({ row: p.row, column: Math.min(p.column + offset, editor.session.getLine(p.row).length) }));
+  showPositions(startPositions);
+  status(`${rows.length} strings selected. Press Play or Ctrl/⌘+Enter.`);
+}
+function makeVoices(positions) {
+  const tuning = ['E4', 'B3', 'G3', 'D3', 'A2', 'E2'];
+  return positions.map((point, index) => {
+    const position = { ...point };
+    const virtualEditor = {
+      getCursorPosition: () => ({ ...position }),
+      getSession: () => editor.session,
+      getValue: () => editor.getValue(),
+      navigateTo(row, column) { position.row = row; position.column = column; },
+      navigateRight(count = 1) { position.column += count; },
+      renderer: { scrollToX() {} },
+    };
+    const string = new TabString(virtualEditor);
+    // Advance all selected strings together, even for uneven/retuned blocks.
+    string.autoAdvance = false;
+    string.openNote ??= tuning[index % 6];
+    return { string, position };
+  });
+}
+function setPlaying(value) {
+  playing = value;
+  $('toggle').textContent = value ? 'Pause' : 'Play';
+  $('toggle').setAttribute('aria-pressed', String(value));
+}
+function stop() {
+  playVersion++;
+  clearInterval(transport);
+  transport = undefined;
+  preparing = false;
+  setPlaying(false);
+  audio.stop();
+}
+function tick() {
+  const finished = voices.every(({ position }) => position.column >= editor.session.getLine(position.row).trimEnd().length);
+  if (finished) {
+    const lastRow = Math.max(...voices.map(v => v.position.row));
+    const next = tabRows().find(p => p.row > lastRow);
+    if (!next) { stop(); status('Finished. Rewind to play again.'); return; }
+    voices = makeVoices(blockAt(next.row));
+  }
+  for (const { string, position } of voices) {
+    string.play();
+    position.column++;
+  }
+  showPositions(voices.map(v => v.position));
+}
+function intervalDuration() { return 15000 / Math.max(30, Math.min(400, Number($('rate').value) || 120)); }
+async function play() {
+  if (instrumentLoading) { status('The instrument is still loading. Press Play when it is ready.'); return; }
+  if (playing || preparing) { stop(); status('Paused.'); return; }
+  const ranges = editor.selection.getAllRanges();
+  let positions = ranges.map(range => ({ ...range.end }));
+  if (ranges.length === 1 && ranges[0].start.row !== ranges[0].end.row) {
+    const { start, end } = ranges[0];
+    positions = tabRows().filter(p => p.row >= start.row && p.row <= end.row).slice(0, 6)
+      .map(p => ({ row: p.row, column: Math.max(p.column, Math.min(start.column, end.column)) }));
+  }
+  if (positions.length === 1) {
+    const rows = blockAt(positions[0].row);
+    if (!rows.some(p => p.row === positions[0].row)) {
+      selectStrings();
+      positions = startPositions.map(p => ({ ...p }));
+    }
+  }
+  if (!positions.length || !tabRows().length) { status('Open or write a tab first.'); return; }
+  positions.sort((a, b) => a.row - b.row);
+  startPositions = positions.map(p => ({ ...p }));
+  const version = ++playVersion;
+  preparing = true;
+  status('Loading sound…');
+  try {
+    await audio.wake();
+    if (version !== playVersion) return;
+    preparing = false;
+    voices = makeVoices(positions);
+    setPlaying(true);
+    status('Playing · one column per sixteenth note');
+    tick();
+    if (playing) transport = setInterval(tick, intervalDuration());
+  } catch (error) { if (version === playVersion) { stop(); status(error.message); } }
+}
+
+$('toggle').addEventListener('click', play);
+$('select-strings').addEventListener('click', selectStrings);
+$('rewind').addEventListener('click', () => {
+  stop();
+  const rows = blockAt(startPositions[0]?.row ?? editor.getCursorPosition().row);
+  startPositions = rows;
+  showPositions(rows);
+  status('Rewound to the start of these strings.');
+});
+editor.commands.addCommand({ name: 'tabscii-play', bindKey: { win: 'Ctrl-Enter', mac: 'Command-Enter' }, exec: play, readOnly: true });
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !editor.isFocused()) { event.preventDefault(); play(); }
+});
+$('rate').addEventListener('change', () => {
+  $('rate').value = Math.max(30, Math.min(400, Number($('rate').value) || 120));
+  if (playing) { clearInterval(transport); transport = setInterval(tick, intervalDuration()); }
+});
+$('fontSize').addEventListener('input', () => editor.setFontSize(Math.max(10, Math.min(32, Number($('fontSize').value) || 16))));
+$('theme').addEventListener('change', event => editor.setTheme('ace/theme/' + event.detail));
+$('instrument').addEventListener('change', async event => {
+  const version = ++instrumentVersion;
+  instrumentLoading = true;
+  stop();
+  status('Loading instrument…');
+  try { await audio.selectInstrument(event.detail); if (version === instrumentVersion) status(`${audio.name} ready.`); }
+  catch (error) {
+    if (version === instrumentVersion) { $('instrument').value = audio.name; status(error.message); }
+  } finally { if (version === instrumentVersion) instrumentLoading = false; }
+});
+for (const library of ['tabscii', 'classtab']) {
+  $(library).addEventListener('change', event => {
+    if (event.detail) openFile(`${library}/${decodeURIComponent(event.detail)}`);
+  });
+}
+$('open').addEventListener('click', () => {
+  const open = $('menu').classList.toggle('open');
+  $('open').setAttribute('aria-expanded', String(open));
+  editor.resize();
+});
+if (matchMedia('(max-width: 700px)').matches) {
+  $('menu').classList.remove('open'); $('open').setAttribute('aria-expanded', 'false');
+}
+$('upload').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { status('Choose a text tab smaller than 2 MB.'); return; }
+  await openFile('local/' + Date.now() + '/' + file.name, await file.text());
+  saveDraft();
+  event.target.value = '';
+});
+$('new-file').addEventListener('click', async () => {
+  await openFile('local/' + Date.now() + '/Untitled.txt', 'E|----------------|\nB|----------------|\nG|----------------|\nD|----------------|\nA|----------------|\nE|----------------|\n');
+  saveDraft();
+});
+$('reset-draft').addEventListener('click', () => {
+  if (!activeFile || activeFile.startsWith('local/')) { status('Choose a library tab to restore its original text.'); return; }
+  const path = activeFile;
+  fetch('files/' + path.split('/').map(encodeURIComponent).join('/')).then(async response => {
+    if (!response.ok) throw new Error('The original tab could not be loaded.');
+    const original = await response.text();
+    if (activeFile !== path) return;
+    stop();
+    // The replacement remains in Ace's undo history.
+    editor.session.replace(new Range(0, 0, editor.session.getLength(), 0), original);
+    saveDraft();
+    status('Original restored. Use Undo to recover your edits.');
+  }).catch(error => status(error.message));
+});
+let downloadUrl;
+$('download').addEventListener('click', () => {
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = URL.createObjectURL(new Blob([editor.getValue()], { type: 'text/plain;charset=utf-8' }));
+  $('download').href = downloadUrl;
+  $('download').download = ($('filename').value.trim().replace(/[\\/:*?"<>|]/g, '_') || 'Untitled') + '.txt';
+  saveDraft();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+await openFile(storageRead('tabscii:last-file') || DEFAULT_FILE);

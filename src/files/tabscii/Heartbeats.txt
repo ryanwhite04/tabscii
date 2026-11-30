@@ -1,6 +1,6 @@
 The simplest way to create, edit and play ascii guitar tabs
 
-Try it out now, drag the cursor through some of the strings below, and press shift-alt to hear the music playing.
+Try it out: put the cursor in a tab block, choose Select strings, then press Play or Ctrl/Command+Enter.
 
 
 

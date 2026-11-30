@@ -1,62 +1,64 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
     <meta charset="UTF-8">
-    <meta name="description" content="Guitar Tab Player">
-    <title>Guitar Tab Player - Tabscii</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="An editor and player for plain-text guitar tablature.">
+    <meta name="theme-color" content="#b93629">
+    <title>Tabscii — text tabs, played aloud</title>
     <link rel="icon" type="image/png" href="./icons/tabscii.png">
-    <link href="assets/font-awesome/css/font-awesome.css" rel="stylesheet" type="text/css"/>
-    <script src="assets/midi/inc/shim/Base64binary.js"></script>
-    <script src="assets/midi/inc/shim/WebAudioAPI.js"></script>
-    <script src="assets/midi/js/midi/audioDetect.js"></script>
-    <script src="assets/midi/js/midi/gm.js"></script>
-    <script src="assets/midi/js/midi/loader.js"></script>
-    <script src="assets/midi/js/midi/player.js"></script>
-    <script src="assets/midi/js/midi/plugin.audiotag.js"></script>
-    <script src="assets/midi/js/midi/plugin.webaudio.js"></script>
-    <script src="assets/midi/js/midi/plugin.webmidi.js"></script>
-    <script src="assets/midi/js/util/dom_request_xhr.js"></script>
-    <script src="assets/midi/js/util/dom_request_script.js"></script>
-    <script src="assets/ace-builds/src-noconflict/ace.js"></script>
-    <script src="assets/midi/examples/inc/timer.js"></script>
-    <link href="index.css" rel="stylesheet" type="text/css"/>
+    <link href="index.css" rel="stylesheet">
+    <script src="assets/ace-builds/src-noconflict/ace.js" defer></script>
+    <script src="components/load-select/index.js" type="module"></script>
+    <script src="index.js" type="module"></script>
   </head>
   <body>
-    <script src="components/instrument-string/index.js" type="module"></script>
-    <script src="components/load-select/index.js" type="module"></script>
-    <header>
-      <i id="open" class="fa fa-bars"></i>
-      <h1>Tabscii</h1>
-      <i id="toggle" class="fa fa-play"></i>
+    <header class="app-header">
+      <button id="open" class="menu-toggle" type="button" aria-label="Toggle song and editor settings" aria-controls="menu" aria-expanded="true"><span aria-hidden="true">☰</span></button>
+      <div class="brand"><h1>Tabscii<span aria-hidden="true">_</span></h1><p>Text tabs, played aloud.</p></div>
+      <nav class="transport" aria-label="Playback">
+        <button id="rewind" type="button" title="Return to the start of the selected strings">Rewind</button>
+        <button id="toggle" class="primary" type="button" aria-pressed="false" title="Play or pause (Ctrl or Command + Enter)">Play</button>
+      </nav>
     </header>
     <main>
-      <div id="menu">
-        <load-select id="instrument" src="./json/instruments.json"></load-select>
-        <load-select id="theme" src="./json/themes.json"></load-select>
-        <load-select id="mode" src="./json/modes.json"></load-select>
-        <load-select id="tabscii" src="./json/tabscii.json">
-          <i title="Tabscii.com">
-            <img src="./icons/tabscii.com.ico" alt="Tabscii.com" height="16" width="16">
-          </i>
-        </load-select>
-        <load-select id="gametabs" src="./json/gametabs.json">
-          <i title="GameTabs.net">
-            <img src="./icons/gametabs.net.ico" alt="GameTabs.net" height="16" width="16">
-          </i>
-        </load-select>
-        <load-select id="classtab" src="./json/classtab.json">
-          <i title="ClassTab.org">
-            <img src="./icons/classtab.org.ico" alt="ClassTab.org" height="16" width="16">
-          </i>
-        </load-select>
-        <i id="rateIcon" class="fa fa-heartbeat"></i><input id="rate" type="number" placeholder="120" min="0" max="999" step="10" value="120">
-        <i id="fontSizeIcon" class="fa fa-pencil"></i><input id="fontSize" type="number" placeholder="#">
-        <a id="download" class="fa fa-download"></a><input id="filename" placeholder="File Name Here">
-<!--         <i id="upload" class="fa fa-upload"></i><input id="uploaded" type="file" name="files[]" multiple=""> -->
-      </div>
-      <div id="editor"></div>
+      <aside id="menu" class="open" aria-label="Songs and settings">
+        <section class="settings-section" aria-labelledby="songs-title">
+          <h2 id="songs-title">Find a tab</h2>
+          <load-select id="tabscii" src="./json/tabscii.json" label="Tabscii collection" placeholder="Choose a tab…"></load-select>
+          <load-select id="classtab" src="./json/classtab.json" label="Classical guitar collection" placeholder="Choose a classical tab…"></load-select>
+          <p class="field-note">Classical tabs collected from <a href="https://www.classtab.org/" target="_blank" rel="noopener noreferrer">Classical Guitar Tablature</a>. Original credits remain in each tab.</p>
+          <div class="button-row"><label class="button" for="upload">Open text file</label><input id="upload" class="visually-hidden" type="file" accept=".txt,.tab,text/plain"><button id="new-file" type="button">New tab</button></div>
+        </section>
+        <section class="settings-section" aria-labelledby="sound-title">
+          <h2 id="sound-title">Playback</h2>
+          <load-select id="instrument" src="./json/instruments.json" label="Instrument" value="Acoustic Grand Piano"></load-select>
+          <div class="field-pair"><label for="rate">Tempo <span class="field-unit">BPM</span></label><input id="rate" type="number" min="30" max="400" step="5" value="120" inputmode="numeric"></div>
+          <button id="select-strings" type="button">Select strings</button>
+          <p class="field-note">Put the cursor at the notes you want to hear, then select the strings and press Play. Use <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to play or pause.</p>
+        </section>
+        <section class="settings-section" aria-labelledby="editor-title">
+          <h2 id="editor-title">Editor</h2>
+          <load-select id="theme" src="./json/themes.json" label="Colour theme" value="chrome"></load-select>
+          <div class="field-pair"><label for="fontSize">Text size <span class="field-unit">px</span></label><input id="fontSize" type="number" min="10" max="32" step="1" value="16" inputmode="numeric"></div>
+          <label class="field-label" for="filename">File name</label><input id="filename" type="text" value="Heartbeats" placeholder="Untitled tab" autocomplete="off" spellcheck="false">
+          <div class="button-row"><a id="download" class="button" href="#" download="tab.txt">Download .txt</a><button id="reset-draft" type="button" title="Discard this tab's saved draft and reload its original text">Reset draft</button></div>
+          <p id="save-state" class="field-note" aria-live="polite">Drafts save in this browser.</p>
+        </section>
+        <details class="help">
+          <summary>How Tabscii reads notes</summary>
+          <p>Tabscii plays text one column at a time. A dash or a space is a rest. A letter can stand for a higher fret: <code>A = 10</code>, <code>B = 11</code>, <code>C = 12</code>.</p>
+          <p>Ordinary labelled tabs support decimal frets such as <code>10</code> and <code>12</code>. Bends, slides and hammer-ons are not simulated. Adjust the tempo and spacing to suit the song.</p>
+          <p>Your edits are saved as browser drafts. Download a copy to keep or share your work.</p>
+        </details>
+        <p class="field-note attribution">Sound samples: <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener noreferrer">FluidR3 / MIDI.js Soundfonts</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>).</p>
+      </aside>
+      <section class="editor-area" aria-label="Tab editor and playback status">
+        <div class="editor-toolbar"><span class="editor-label">TAB EDITOR</span><p id="status" role="status" aria-live="polite">Loading your tab…</p></div>
+        <div id="editor" aria-label="Editable guitar tablature"></div>
+        <div class="editor-hint">Edit the text. Select your strings. Hear the notes.</div>
+      </section>
     </main>
-    <footer hidden>Footer</footer>
-    <script src="./index.js" type="module"></script>
+    <noscript>Tabscii needs JavaScript to edit and play tabs. Please enable JavaScript and reload.</noscript>
   </body>
 </html>
