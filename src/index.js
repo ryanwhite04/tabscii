@@ -1,8 +1,10 @@
 import TabString from './string.js';
 import { audio, keyToNote } from './audio.js';
+import { PlaybackClock } from './transport.js';
 
 // Preserve the parser's MIDI interface with a native Web Audio implementation.
-globalThis.MIDI = { keyToNote, noteOn: (...args) => audio.noteOn(...args) };
+let scheduledTime;
+globalThis.MIDI = { keyToNote, noteOn: (channel, note, velocity) => audio.noteOn(channel, note, velocity, scheduledTime) };
 
 const $ = id => document.getElementById(id);
 const editor = ace.edit('editor');
@@ -27,6 +29,8 @@ let startPositions = [];
 let instrumentVersion = 0;
 let instrumentLoading = false;
 let visibleRow = -1;
+let lastFrame;
+let pausedFrame;
 
 function status(message) { $('status').textContent = message; }
 function storageRead(key) {
@@ -156,32 +160,45 @@ function setPlaying(value) {
   $('toggle').textContent = value ? 'Pause' : 'Play';
   $('toggle').setAttribute('aria-pressed', String(value));
 }
-function stop() {
+function stop(preservePosition = false) {
+  // Bring a delayed animation frame up to the sound that has already played.
+  if (preservePosition) transport?.render();
+  pausedFrame = preservePosition ? lastFrame : undefined;
+  lastFrame = undefined;
   playVersion++;
-  clearInterval(transport);
+  transport?.stop();
   transport = undefined;
   preparing = false;
   setPlaying(false);
   audio.stop();
 }
-function tick() {
+function scheduleStep(when) {
   const finished = voices.every(({ position }) => position.column >= editor.session.getLine(position.row).trimEnd().length);
   if (finished) {
     const lastRow = Math.max(...voices.map(v => v.position.row));
     const next = tabRows().find(p => p.row > lastRow);
-    if (!next) { stop(); status('Finished. Rewind to play again.'); return; }
+    if (!next) return null;
     voices = makeVoices(blockAt(next.row));
   }
-  for (const { string, position } of voices) {
-    string.play();
-    position.column++;
+  const frame = [];
+  scheduledTime = when;
+  try {
+    for (const { string, position } of voices) {
+      string.play();
+      // Header/bar commands can move the parser. Capture the note's position
+      // before advancing to the next column, and display it when it is heard.
+      frame.push({ ...position });
+      position.column++;
+    }
+  } finally {
+    scheduledTime = undefined;
   }
-  showPositions(voices.map(v => v.position));
+  return { positions: frame, nextPositions: voices.map(v => ({ ...v.position })) };
 }
 function intervalDuration() { return 15000 / Math.max(30, Math.min(400, Number($('rate').value) || 120)); }
 async function play() {
   if (instrumentLoading) { status('The instrument is still loading. Press Play when it is ready.'); return; }
-  if (playing || preparing) { stop(); status('Paused.'); return; }
+  if (playing || preparing) { stop(true); status('Paused.'); return; }
   const ranges = editor.selection.getAllRanges();
   let positions = ranges.map(range => ({ ...range.end }));
   if (ranges.length === 1 && ranges[0].start.row !== ranges[0].end.row) {
@@ -198,6 +215,10 @@ async function play() {
   }
   if (!positions.length || !tabRows().length) { status('Open or write a tab first.'); return; }
   positions.sort((a, b) => a.row - b.row);
+  if (pausedFrame && JSON.stringify(positions) === JSON.stringify(pausedFrame.positions)) {
+    positions = pausedFrame.nextPositions.map(p => ({ ...p }));
+  }
+  pausedFrame = undefined;
   startPositions = positions.map(p => ({ ...p }));
   const version = ++playVersion;
   preparing = true;
@@ -209,8 +230,21 @@ async function play() {
     voices = makeVoices(positions);
     setPlaying(true);
     status('Playing · one column per sixteenth note');
-    tick();
-    if (playing) transport = setInterval(tick, intervalDuration());
+    transport = new PlaybackClock({
+      context: audio.context,
+      duration: () => intervalDuration() / 1000,
+      schedule: scheduleStep,
+      draw: frame => { lastFrame = frame; showPositions(frame.positions); },
+      finish: () => {
+        transport?.stop();
+        transport = undefined;
+        lastFrame = pausedFrame = undefined;
+        setPlaying(false);
+        // Scheduled samples finish their natural release after the final column.
+        status('Finished. Rewind to play again.');
+      },
+    });
+    transport.start();
   } catch (error) { if (version === playVersion) { stop(); status(error.message); } }
 }
 
@@ -229,7 +263,7 @@ document.addEventListener('keydown', event => {
 });
 $('rate').addEventListener('change', () => {
   $('rate').value = Math.max(30, Math.min(400, Number($('rate').value) || 120));
-  if (playing) { clearInterval(transport); transport = setInterval(tick, intervalDuration()); }
+  if (playing) { stop(true); play(); }
 });
 $('fontSize').addEventListener('input', () => editor.setFontSize(Math.max(10, Math.min(32, Number($('fontSize').value) || 16))));
 $('theme').addEventListener('change', event => editor.setTheme('ace/theme/' + event.detail));

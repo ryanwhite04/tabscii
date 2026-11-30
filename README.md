@@ -51,6 +51,8 @@ The first build downloads the piano soundfont from an immutable revision of MIDI
 
 ## Current limits
 
+Playback schedules samples 100 ms ahead against `AudioContext.currentTime`; a 25 ms timer fills that queue. The playhead is drawn on animation frames using the audio output timestamp (or the reported output latency on older browsers), showing the sounding column rather than the next queued one. Piano and other instruments share this clock. Playback does not require a Worker. If the main thread stalls longer than the queue, playback resumes the remaining sequence without bursting overdue notes.
+
 Tabscii rows with explicit tuning headers such as `|E4` use one base-36 character per fret. Ordinary ASCII guitar tabs use decimal fret numbers, so `10` or `12` is one note. Playback advances by text column rather than a complete musical rhythm model. Technique markers are ignored: bends, slides and hammer-ons are not simulated. Review playback before relying on an imported piece.
 
 The piano samples are included with the site. Selecting another instrument needs access to the public soundfont CDN. Audio begins after a user gesture, as required by modern browsers.

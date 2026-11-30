@@ -49,7 +49,7 @@ class TabAudio {
   async wake() {
     const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioContext) throw new Error('Audio is not supported in this browser.');
-    this.context ??= new AudioContext();
+    this.context ??= new AudioContext({ latencyHint: 'interactive' });
     await this.context.resume();
     if (!this.samples) await this.selectInstrument(this.name);
     const samples = this.samples;
@@ -62,20 +62,20 @@ class TabAudio {
     }));
   }
 
-  noteOn(channel, note, velocity = 100) {
+  noteOn(channel, note, velocity = 100, when = this.context?.currentTime) {
     if (!this.context || this.context.state !== 'running' || !Number.isInteger(note) || note < 0 || note > 127 || !this.buffers.size) return;
     const nearest = [...this.buffers.keys()].reduce((best, key) => Math.abs(key - note) < Math.abs(best - note) ? key : best);
     const source = this.context.createBufferSource();
     const gain = this.context.createGain();
     source.buffer = this.buffers.get(nearest);
     source.playbackRate.value = 2 ** ((note - nearest) / 12);
-    const now = this.context.currentTime;
+    const now = Math.max(this.context.currentTime, Number.isFinite(when) ? when : this.context.currentTime);
     gain.gain.setValueAtTime(Math.max(0, Math.min(127, velocity)) / 127 * 0.28, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
     source.connect(gain).connect(this.context.destination);
     this.sources.add(source);
     source.onended = () => { this.sources.delete(source); source.disconnect(); gain.disconnect(); };
-    source.start();
+    source.start(now);
     source.stop(now + 2);
   }
 

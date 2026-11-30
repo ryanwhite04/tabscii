@@ -112,7 +112,7 @@ async function build() {
   await mkdir(output, { recursive: true });
 
   for (const filename of [
-    'index.html', 'index.css', 'index.js', 'string.js', 'audio.js', '_redirects',
+    'index.html', 'index.css', 'index.js', 'string.js', 'audio.js', 'transport.js', '_redirects',
     'components/load-select/index.js',
   ]) await copyFile(filename);
   await cp(path.join(source, 'icons'), path.join(output, 'icons'), { recursive: true });
