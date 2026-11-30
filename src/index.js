@@ -14,6 +14,59 @@ editor.setTheme('ace/theme/chrome');
 editor.session.setUseWorker(false);
 editor.session.setMode('ace/mode/text');
 const Range = ace.require('ace/range').Range;
+// Use Ace's public event/selection APIs rather than replacing its mouse handlers.
+editor.on('mousedown', event => {
+  const pointer = event.domEvent;
+  if (event.getButton() !== 0 || pointer.ctrlKey || pointer.metaKey || pointer.shiftKey ||
+    pointer.detail > 1 || pointer.sourceCapabilities?.firesTouchEvents || pointer.type !== 'mousedown') return;
+  event.stop();
+  stop();
+  editor.focus();
+  const textSelection = pointer.altKey;
+  const anchor = editor.renderer.pixelToScreenCoordinates(event.x, event.y);
+  const documentAnchor = event.getDocumentPosition();
+  let x = event.x;
+  let y = event.y;
+  let active = true;
+  let animation;
+  const update = () => {
+    if (textSelection) {
+      const cursor = editor.renderer.screenToTextCoordinates(x, y);
+      const backwards = cursor.row < documentAnchor.row ||
+        (cursor.row === documentAnchor.row && cursor.column < documentAnchor.column);
+      const range = backwards ? Range.fromPoints(cursor, documentAnchor) : Range.fromPoints(documentAnchor, cursor);
+      range.cursor = backwards ? range.start : range.end;
+      editor.selection.toSingleRange(range);
+    } else {
+      const cursor = editor.renderer.pixelToScreenCoordinates(x, y);
+      const ranges = editor.selection.rectangularRangeBlock(cursor, anchor, true);
+      if (ranges.length) {
+        editor.selection.toSingleRange(ranges[0]);
+        for (const range of ranges.slice(1)) editor.selection.addRange(range);
+      }
+    }
+    editor.renderer.scrollCursorIntoView();
+  };
+  const move = e => { x = e.clientX; y = e.clientY; };
+  const end = e => {
+    if (!active) return;
+    active = false;
+    if (e.type === 'mouseup') move(e);
+    update();
+    cancelAnimationFrame(animation);
+    window.removeEventListener('mousemove', move, true);
+    window.removeEventListener('mouseup', end, true);
+    window.removeEventListener('blur', end);
+    const count = editor.selection.getAllRanges().length;
+    status(textSelection ? 'Text selected. Release Alt for multiple cursors.' :
+      `${count} ${count === 1 ? 'cursor' : 'cursors'} selected. Press Play to hear these strings.`);
+  };
+  const draw = () => { update(); if (active) animation = requestAnimationFrame(draw); };
+  window.addEventListener('mousemove', move, true);
+  window.addEventListener('mouseup', end, true);
+  window.addEventListener('blur', end);
+  draw();
+}, true);
 const sessions = new Map();
 const DRAFT_PREFIX = 'tabscii:draft:';
 const DEFAULT_FILE = 'tabscii/Heartbeats.txt';
@@ -200,7 +253,10 @@ async function play() {
   if (instrumentLoading) { status('The instrument is still loading. Press Play when it is ready.'); return; }
   if (playing || preparing) { stop(true); status('Paused.'); return; }
   const ranges = editor.selection.getAllRanges();
-  let positions = ranges.map(range => ({ ...range.end }));
+  let positions = ranges.map(range => {
+    const cursor = range.cursor || (ranges.length === 1 ? editor.getCursorPosition() : range.end);
+    return { row: cursor.row, column: cursor.column };
+  });
   if (ranges.length === 1 && ranges[0].start.row !== ranges[0].end.row) {
     const { start, end } = ranges[0];
     positions = tabRows().filter(p => p.row >= start.row && p.row <= end.row).slice(0, 6)

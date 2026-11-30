@@ -2,6 +2,8 @@
 
 A browser editor and player for text guitar tablature.
 
+Drag normally in the editor for rectangular selection and multiple cursors. Hold Alt while dragging for ordinary text selection. Ctrl/Cmd-click, Shift selection and double-click word selection retain Ace's usual behavior.
+
 ## Local use
 
 Install Node.js 22 or newer, then run:
